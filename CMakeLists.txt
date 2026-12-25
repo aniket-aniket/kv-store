@@ -9,7 +9,7 @@ option(KV_TSAN "Build with ThreadSanitizer" OFF)
 
 find_package(Threads REQUIRED)
 
-add_library(kv src/store.cpp)
+add_library(kv src/resp.cpp src/store.cpp)
 target_include_directories(kv PUBLIC include)
 target_compile_options(kv PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(kv PUBLIC Threads::Threads)
@@ -23,3 +23,7 @@ enable_testing()
 add_executable(store_test tests/store_test.cpp)
 target_link_libraries(store_test PRIVATE kv)
 add_test(NAME store_test COMMAND store_test)
+
+add_executable(resp_test tests/resp_test.cpp)
+target_link_libraries(resp_test PRIVATE kv)
+add_test(NAME resp_test COMMAND resp_test)

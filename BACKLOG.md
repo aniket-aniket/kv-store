@@ -8,7 +8,7 @@ The protocol is a subset of RESP, the Redis protocol, so `redis-cli` can be
 used as a client.
 
 - [x] Thread-safe in-memory store with get, set and delete
-- [ ] RESP parser: decode one complete command (array of bulk strings)
+- [x] RESP parser: decode one complete command (array of bulk strings)
 - [ ] RESP parser: handle input that arrives in pieces
 - [ ] RESP parser: reject malformed input and enforce size limits
 - [ ] RESP writer: encode strings, integers, errors and null
