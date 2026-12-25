@@ -9,7 +9,7 @@ used as a client.
 
 - [x] Thread-safe in-memory store with get, set and delete
 - [x] RESP parser: decode one complete command (array of bulk strings)
-- [ ] RESP parser: handle input that arrives in pieces
+- [x] RESP parser: handle input that arrives in pieces
 - [ ] RESP parser: reject malformed input and enforce size limits
 - [ ] RESP writer: encode strings, integers, errors and null
 - [ ] Command layer: run PING, GET, SET and DEL against the store

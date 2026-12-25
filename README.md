@@ -5,7 +5,7 @@ that serves clients over the network, survives crashes and replicates to other
 servers.
 
 **Status:** early. The thread-safe in-memory store works, and a parser can
-decode one complete client command, but the two are not connected yet.
+decode client commands that arrive in pieces, but the two are not connected yet.
 Networking, persistence and replication are not built yet; see
 [BACKLOG.md](BACKLOG.md).
 
@@ -30,4 +30,11 @@ lock is the simplest correct choice; it will be measured before it is replaced.
 `kv::parse_command` decodes a command in RESP, the Redis protocol. `GET name`
 arrives as `*2\r\n$3\r\nGET\r\n$4\r\nname\r\n`: two strings, each sent
 after its length. Because the length comes first, a value can contain any bytes,
-even line endings. For now the input must be exactly one complete command.
+even line endings.
+
+`kv::CommandReader` handles input as a network delivers it: part of a command,
+or several commands at once. It keeps unused bytes in a buffer and reports
+whether it has a command, needs more bytes, or found invalid input. An
+incomplete command is decoded again from its start when more bytes arrive, which
+is simpler than remembering a position inside it. There are no size limits yet,
+so the buffer can grow without bound.

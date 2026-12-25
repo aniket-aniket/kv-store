@@ -3,13 +3,16 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "check.h"
 
 namespace {
 
 using kv::Command;
+using kv::CommandReader;
 using kv::parse_command;
+using kv::ReadStatus;
 
 const std::string kSetCommand =
     "*3\r\n$3\r\nSET\r\n$4\r\nname\r\n$3\r\nAda\r\n";
@@ -59,6 +62,55 @@ void huge_numbers_are_rejected_safely() {
   CHECK(!parse_command("*1\r\n$18446744073709551616\r\nPING\r\n"));
 }
 
+void a_command_can_arrive_one_byte_at_a_time() {
+  CommandReader reader;
+  Command command{"unchanged"};
+  for (std::size_t i = 0; i + 1 < kSetCommand.size(); ++i) {
+    reader.append(kSetCommand.substr(i, 1));
+    CHECK(reader.next(command) == ReadStatus::kNeedMore);
+    CHECK(command == Command{"unchanged"});
+  }
+  reader.append(kSetCommand.substr(kSetCommand.size() - 1));
+  CHECK(reader.next(command) == ReadStatus::kCommand);
+  CHECK(command == (Command{"SET", "name", "Ada"}));
+  CHECK(reader.next(command) == ReadStatus::kNeedMore);
+}
+
+void several_commands_can_arrive_together() {
+  const std::string ping = "*1\r\n$4\r\nPING\r\n";
+  const std::string both = kSetCommand + ping;
+  // Cut the two commands at every position, including inside either one.
+  for (std::size_t cut = 0; cut <= both.size(); ++cut) {
+    CommandReader reader;
+    std::vector<Command> commands;
+    Command command;
+    for (const std::string& piece : {both.substr(0, cut), both.substr(cut)}) {
+      reader.append(piece);
+      ReadStatus status = reader.next(command);
+      while (status == ReadStatus::kCommand) {
+        commands.push_back(command);
+        status = reader.next(command);
+      }
+      CHECK(status == ReadStatus::kNeedMore);
+    }
+    CHECK(commands ==
+          (std::vector<Command>{{"SET", "name", "Ada"}, {"PING"}}));
+  }
+}
+
+void invalid_input_is_not_reported_as_incomplete() {
+  for (const char* input : {"PING\r\n", "*1x\r\n", "*1\r\n+", "*1\r\n$-1\r\n",
+                            "*1\r\n$3\r\nPING\r\n"}) {
+    CommandReader reader;
+    Command command;
+    reader.append(input);
+    CHECK(reader.next(command) == ReadStatus::kInvalid);
+    // A valid command afterwards does not hide the error.
+    reader.append(kSetCommand);
+    CHECK(reader.next(command) == ReadStatus::kInvalid);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -69,5 +121,8 @@ int main() {
   leftover_bytes_are_rejected();
   wrong_format_is_rejected();
   huge_numbers_are_rejected_safely();
+  a_command_can_arrive_one_byte_at_a_time();
+  several_commands_can_arrive_together();
+  invalid_input_is_not_reported_as_incomplete();
   std::cout << "resp_test: all checks passed\n";
 }
