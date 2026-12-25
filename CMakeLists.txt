@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.16)
+project(kv_store LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(KV_TSAN "Build with ThreadSanitizer" OFF)
+
+find_package(Threads REQUIRED)
+
+add_library(kv src/store.cpp)
+target_include_directories(kv PUBLIC include)
+target_compile_options(kv PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(kv PUBLIC Threads::Threads)
+
+if(KV_TSAN)
+  target_compile_options(kv PUBLIC -fsanitize=thread -g)
+  target_link_options(kv PUBLIC -fsanitize=thread)
+endif()
+
+enable_testing()
+add_executable(store_test tests/store_test.cpp)
+target_link_libraries(store_test PRIVATE kv)
+add_test(NAME store_test COMMAND store_test)
