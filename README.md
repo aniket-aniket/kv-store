@@ -36,5 +36,9 @@ even line endings.
 or several commands at once. It keeps unused bytes in a buffer and reports
 whether it has a command, needs more bytes, or found invalid input. An
 incomplete command is decoded again from its start when more bytes arrive, which
-is simpler than remembering a position inside it. There are no size limits yet,
-so the buffer can grow without bound.
+is simpler than remembering a position inside it.
+
+One command may have at most 1024 arguments and take up at most 1 MiB. Without
+limits, a client could announce a huge value and make the server store bytes
+until it runs out of memory. Malformed input is reported at the first wrong
+byte, without waiting for the rest of the line.

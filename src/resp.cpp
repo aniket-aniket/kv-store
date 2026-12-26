@@ -13,51 +13,55 @@ constexpr std::string_view kLineEnd = "\r\n";
 // The read functions below share these rules: on kCommand they remove what they
 // read from the front of `input`; on any other result the caller must stop.
 
+// Reads "\r\n". A wrong byte is reported at once, even if it is the only one.
+ReadStatus read_line_end(std::string_view& input) {
+  const std::string_view start = input.substr(0, kLineEnd.size());
+  if (start != kLineEnd.substr(0, start.size())) return ReadStatus::kInvalid;
+  if (start.size() < kLineEnd.size()) return ReadStatus::kNeedMore;
+  input.remove_prefix(kLineEnd.size());
+  return ReadStatus::kCommand;
+}
+
 // Reads a line such as "*3\r\n" or "$5\r\n" and stores its number. `type` is
-// the expected first character.
-ReadStatus read_header(std::string_view& input, char type,
+// the expected first character and `max` is the largest number allowed.
+ReadStatus read_header(std::string_view& input, char type, std::size_t max,
                        std::size_t& number) {
   if (input.empty()) return ReadStatus::kNeedMore;
   if (input.front() != type) return ReadStatus::kInvalid;
-  const std::size_t line_end = input.find(kLineEnd);
-  if (line_end == std::string_view::npos) return ReadStatus::kNeedMore;
+  input.remove_prefix(1);
+  if (input.empty()) return ReadStatus::kNeedMore;
 
-  const std::string_view digits = input.substr(1, line_end - 1);
-  const char* const digits_end = digits.data() + digits.size();
-  const auto result = std::from_chars(digits.data(), digits_end, number);
-  // The second check rejects lines with text after the number, like "3x".
-  if (result.ec != std::errc() || result.ptr != digits_end) {
-    return ReadStatus::kInvalid;
-  }
+  // from_chars stops at the first character that is not a digit. Some digits
+  // may not have arrived yet, but more digits never make the number smaller,
+  // so it is safe to compare it with the limit already.
+  const char* const begin = input.data();
+  const auto result = std::from_chars(begin, begin + input.size(), number);
+  if (result.ec != std::errc() || number > max) return ReadStatus::kInvalid;
 
-  input.remove_prefix(line_end + kLineEnd.size());
-  return ReadStatus::kCommand;
+  input.remove_prefix(static_cast<std::size_t>(result.ptr - begin));
+  return read_line_end(input);
 }
 
 // Reads one string such as "$3\r\nGET\r\n".
 ReadStatus read_bulk_string(std::string_view& input, std::string& value) {
   std::size_t length = 0;
-  const ReadStatus status = read_header(input, '$', length);
+  const ReadStatus status = read_header(input, '$', kMaxCommandBytes, length);
   if (status != ReadStatus::kCommand) return status;
 
-  // Two checks, because `length + 2` could overflow for a huge length.
   if (length > input.size()) return ReadStatus::kNeedMore;
-  const std::string_view after = input.substr(length);
-  if (after.size() < kLineEnd.size()) return ReadStatus::kNeedMore;
-  if (after.substr(0, kLineEnd.size()) != kLineEnd) return ReadStatus::kInvalid;
-
   value = input.substr(0, length);
-  input = after.substr(kLineEnd.size());
-  return ReadStatus::kCommand;
+  input.remove_prefix(length);
+  return read_line_end(input);
 }
 
 // Reads one whole command.
 ReadStatus read_command(std::string_view& input, Command& command) {
   std::size_t count = 0;
-  const ReadStatus status = read_header(input, '*', count);
+  const ReadStatus status = read_header(input, '*', kMaxArguments, count);
   if (status != ReadStatus::kCommand) return status;
+  // Without this, every caller would have to check that there is a name.
+  if (count == 0) return ReadStatus::kInvalid;
 
-  // The count comes from the client, so do not reserve memory based on it.
   Command arguments;
   for (std::size_t i = 0; i < count; ++i) {
     std::string argument;
@@ -72,6 +76,7 @@ ReadStatus read_command(std::string_view& input, Command& command) {
 }  // namespace
 
 std::optional<Command> parse_command(std::string_view input) {
+  if (input.size() > kMaxCommandBytes) return std::nullopt;
   Command command;
   if (read_command(input, command) != ReadStatus::kCommand) return std::nullopt;
   if (!input.empty()) return std::nullopt;
@@ -83,10 +88,17 @@ void CommandReader::append(std::string_view bytes) { buffer_.append(bytes); }
 ReadStatus CommandReader::next(Command& command) {
   // Always start from the front of the buffer. If the command is incomplete,
   // the buffer is left alone and the next call tries again with more bytes.
-  std::string_view unread = buffer_;
+  // Bytes past the size limit cannot belong to this command, so hide them.
+  const std::string_view window =
+      std::string_view(buffer_).substr(0, kMaxCommandBytes);
+  std::string_view unread = window;
   const ReadStatus status = read_command(unread, command);
   if (status == ReadStatus::kCommand) {
-    buffer_.erase(0, buffer_.size() - unread.size());
+    buffer_.erase(0, window.size() - unread.size());
+  }
+  // The window is full, so even the largest allowed command would have ended.
+  if (status == ReadStatus::kNeedMore && window.size() == kMaxCommandBytes) {
+    return ReadStatus::kInvalid;
   }
   return status;
 }

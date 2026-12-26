@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,15 +11,21 @@ namespace kv {
 // A command name followed by its arguments, for example {"SET", "name", "Ada"}.
 using Command = std::vector<std::string>;
 
+// Limits on one command, so that a client cannot use up the server's memory.
+// The size counts every byte sent, including the RESP headers.
+constexpr std::size_t kMaxArguments = 1024;
+constexpr std::size_t kMaxCommandBytes = 1024 * 1024;
+
 // Decodes a RESP array of bulk strings, the format clients send commands in.
 // The input must be exactly one complete command. Anything else, including
-// a command with bytes missing or left over, returns nullopt.
+// a command that is empty, over a limit, or has bytes missing or left over,
+// returns nullopt.
 std::optional<Command> parse_command(std::string_view input);
 
 enum class ReadStatus {
   kCommand,   // A whole command was read.
   kNeedMore,  // Valid so far, but the rest has not arrived yet.
-  kInvalid,   // Not valid RESP. More bytes cannot fix it.
+  kInvalid,   // Malformed or over a limit. More bytes cannot fix it.
 };
 
 // Turns a stream of bytes into commands. A network read can return part of
@@ -30,7 +37,9 @@ class CommandReader {
   void append(std::string_view bytes);
 
   // Takes the next command out of the bytes received so far. `command` is
-  // changed only when the result is kCommand. After kInvalid there is no safe
+  // changed only when the result is kCommand, and then it is never empty. To
+  // keep the buffer small, call this until it stops returning kCommand before
+  // appending more. After kInvalid there is no safe
   // place to resume, so the caller should stop using this reader.
   ReadStatus next(Command& command);
 
