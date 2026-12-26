@@ -111,6 +111,81 @@ void invalid_input_is_not_reported_as_incomplete() {
   }
 }
 
+ReadStatus status_after(std::string_view input) {
+  CommandReader reader;
+  Command command;
+  reader.append(input);
+  return reader.next(command);
+}
+
+void mistakes_are_found_before_the_line_ends() {
+  for (const char* input : {"*x", "*-", "*1x", "*1\rx", "*1\r\n$x",
+                            "*1\r\n$3\r\nGETx", "*1\r\n$3\r\nGET\rx"}) {
+    CHECK(status_after(input) == ReadStatus::kInvalid);
+  }
+}
+
+void a_command_must_have_a_name() {
+  CHECK(!parse_command("*0\r\n"));
+  CHECK(status_after("*0\r\n") == ReadStatus::kInvalid);
+}
+
+void the_number_of_arguments_is_limited() {
+  std::string input = "*" + std::to_string(kv::kMaxArguments) + "\r\n";
+  for (std::size_t i = 0; i < kv::kMaxArguments; ++i) input += "$1\r\nx\r\n";
+  CHECK(parse_command(input) == Command(kv::kMaxArguments, "x"));
+  // One more is rejected from the count alone, before any argument arrives.
+  CHECK(status_after("*" + std::to_string(kv::kMaxArguments + 1)) ==
+        ReadStatus::kInvalid);
+}
+
+void a_huge_announced_length_is_rejected_at_once() {
+  CHECK(status_after("*1\r\n$" + std::to_string(kv::kMaxCommandBytes + 1)) ==
+        ReadStatus::kInvalid);
+}
+
+// Builds a command that takes up exactly `size` bytes, near the size limit.
+std::string command_of_size(std::size_t size) {
+  const std::size_t header_bytes = std::string("*1\r\n$1234567\r\n\r\n").size();
+  const std::string value(size - header_bytes, 'x');
+  const std::string input =
+      "*1\r\n$" + std::to_string(value.size()) + "\r\n" + value + "\r\n";
+  CHECK(input.size() == size);
+  return input;
+}
+
+void the_size_of_a_command_is_limited() {
+  const std::string largest = command_of_size(kv::kMaxCommandBytes);
+  const std::string too_big = command_of_size(kv::kMaxCommandBytes + 1);
+  CHECK(parse_command(largest));
+  CHECK(!parse_command(too_big));
+
+  // The limit is per command, so another command may follow the largest one.
+  CommandReader reader;
+  Command command;
+  reader.append(largest + kSetCommand);
+  CHECK(reader.next(command) == ReadStatus::kCommand);
+  CHECK(reader.next(command) == ReadStatus::kCommand);
+  CHECK(command == (Command{"SET", "name", "Ada"}));
+
+  // The result is the same whether or not the last byte has arrived.
+  CHECK(status_after(too_big) == ReadStatus::kInvalid);
+  CHECK(status_after(too_big.substr(0, kv::kMaxCommandBytes)) ==
+        ReadStatus::kInvalid);
+  CHECK(status_after(largest.substr(0, kv::kMaxCommandBytes - 1)) ==
+        ReadStatus::kNeedMore);
+}
+
+void several_arguments_count_towards_the_size() {
+  // Each argument is allowed on its own, but together they are too big.
+  const std::string value(kv::kMaxCommandBytes / 4, 'x');
+  std::string input = "*5\r\n";
+  for (int i = 0; i < 4; ++i) {
+    input += "$" + std::to_string(value.size()) + "\r\n" + value + "\r\n";
+  }
+  CHECK(status_after(input) == ReadStatus::kInvalid);
+}
+
 }  // namespace
 
 int main() {
@@ -124,5 +199,11 @@ int main() {
   a_command_can_arrive_one_byte_at_a_time();
   several_commands_can_arrive_together();
   invalid_input_is_not_reported_as_incomplete();
+  mistakes_are_found_before_the_line_ends();
+  a_command_must_have_a_name();
+  the_number_of_arguments_is_limited();
+  a_huge_announced_length_is_rejected_at_once();
+  the_size_of_a_command_is_limited();
+  several_arguments_count_towards_the_size();
   std::cout << "resp_test: all checks passed\n";
 }
