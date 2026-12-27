@@ -4,8 +4,9 @@ A key-value store written from scratch in C++17. The goal is a small database
 that serves clients over the network, survives crashes and replicates to other
 servers.
 
-**Status:** early. The thread-safe in-memory store works, and a parser can
-decode client commands that arrive in pieces, but the two are not connected yet.
+**Status:** early. The thread-safe in-memory store works, a parser can decode
+client commands that arrive in pieces, and replies can be encoded, but these
+parts are not connected yet.
 Networking, persistence and replication are not built yet; see
 [BACKLOG.md](BACKLOG.md).
 
@@ -42,3 +43,9 @@ One command may have at most 1024 arguments and take up at most 1 MiB. Without
 limits, a client could announce a huge value and make the server store bytes
 until it runs out of memory. Malformed input is reported at the first wrong
 byte, without waiting for the rest of the line.
+
+Replies are encoded by one small function per type: `+OK\r\n` for a status,
+`-ERR ...\r\n` for an error, `:1\r\n` for an integer, `$3\r\nAda\r\n` for a
+value and `$-1\r\n` for a missing value. Statuses and errors end at the first
+line ending, so line endings inside them are replaced with spaces. Otherwise an
+error that repeats a client's input could be read as two replies.

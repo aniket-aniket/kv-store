@@ -1,5 +1,6 @@
 #include "kv/resp.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <system_error>
@@ -73,6 +74,17 @@ ReadStatus read_command(std::string_view& input, Command& command) {
   return ReadStatus::kCommand;
 }
 
+// Builds a reply that is a single line. Without the replacement, text that came
+// from a client could end the line early and look like a second reply.
+std::string encode_line(char type, std::string_view text) {
+  std::string line(text);
+  std::replace(line.begin(), line.end(), '\r', ' ');
+  std::replace(line.begin(), line.end(), '\n', ' ');
+  line.insert(line.begin(), type);
+  line.append(kLineEnd);
+  return line;
+}
+
 }  // namespace
 
 std::optional<Command> parse_command(std::string_view input) {
@@ -102,5 +114,28 @@ ReadStatus CommandReader::next(Command& command) {
   }
   return status;
 }
+
+std::string encode_simple_string(std::string_view text) {
+  return encode_line('+', text);
+}
+
+std::string encode_error(std::string_view message) {
+  return encode_line('-', message);
+}
+
+std::string encode_integer(std::int64_t number) {
+  return encode_line(':', std::to_string(number));
+}
+
+std::string encode_bulk_string(std::string_view value) {
+  std::string reply = encode_line('$', std::to_string(value.size()));
+  reply.append(value);
+  reply.append(kLineEnd);
+  return reply;
+}
+
+// RESP version 2 has no separate type for null: it is sent as a bulk string
+// with length -1. (Version 3 adds one, but clients have to ask for it.)
+std::string encode_null() { return encode_line('$', "-1"); }
 
 }  // namespace kv

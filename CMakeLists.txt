@@ -27,3 +27,7 @@ add_test(NAME store_test COMMAND store_test)
 add_executable(resp_test tests/resp_test.cpp)
 target_link_libraries(resp_test PRIVATE kv)
 add_test(NAME resp_test COMMAND resp_test)
+
+add_executable(resp_writer_test tests/resp_writer_test.cpp)
+target_link_libraries(resp_writer_test PRIVATE kv)
+add_test(NAME resp_writer_test COMMAND resp_writer_test)

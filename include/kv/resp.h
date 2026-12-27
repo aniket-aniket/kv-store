@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,5 +47,24 @@ class CommandReader {
  private:
   std::string buffer_;
 };
+
+// The functions below encode one reply each, ready to send to a client.
+
+// A short status such as "OK". Simple strings and errors end at the first line
+// ending, so any '\r' or '\n' in the text is replaced with a space.
+std::string encode_simple_string(std::string_view text);
+
+// An error message. By convention it starts with a code, as in "ERR no such
+// command".
+std::string encode_error(std::string_view message);
+
+std::string encode_integer(std::int64_t number);
+
+// A stored value. It is sent after its length, so it can hold any bytes.
+std::string encode_bulk_string(std::string_view value);
+
+// The reply for a value that does not exist, which is not the same as an empty
+// string.
+std::string encode_null();
 
 }  // namespace kv
