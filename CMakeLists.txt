@@ -9,7 +9,7 @@ option(KV_TSAN "Build with ThreadSanitizer" OFF)
 
 find_package(Threads REQUIRED)
 
-add_library(kv src/resp.cpp src/store.cpp)
+add_library(kv src/execute.cpp src/resp.cpp src/store.cpp)
 target_include_directories(kv PUBLIC include)
 target_compile_options(kv PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(kv PUBLIC Threads::Threads)
@@ -31,3 +31,7 @@ add_test(NAME resp_test COMMAND resp_test)
 add_executable(resp_writer_test tests/resp_writer_test.cpp)
 target_link_libraries(resp_writer_test PRIVATE kv)
 add_test(NAME resp_writer_test COMMAND resp_writer_test)
+
+add_executable(execute_test tests/execute_test.cpp)
+target_link_libraries(execute_test PRIVATE kv)
+add_test(NAME execute_test COMMAND execute_test)

@@ -4,11 +4,10 @@ A key-value store written from scratch in C++17. The goal is a small database
 that serves clients over the network, survives crashes and replicates to other
 servers.
 
-**Status:** early. The thread-safe in-memory store works, a parser can decode
-client commands that arrive in pieces, and replies can be encoded, but these
-parts are not connected yet.
-Networking, persistence and replication are not built yet; see
-[BACKLOG.md](BACKLOG.md).
+**Status:** early. The code can decode `PING`, `GET`, `SET` and `DEL` commands,
+run them against a thread-safe in-memory store and encode the replies. There is
+no server to connect to yet: networking, persistence and replication are not
+built; see [BACKLOG.md](BACKLOG.md).
 
 ## Build and test
 
@@ -49,3 +48,9 @@ Replies are encoded by one small function per type: `+OK\r\n` for a status,
 value and `$-1\r\n` for a missing value. Statuses and errors end at the first
 line ending, so line endings inside them are replaced with spaces. Otherwise an
 error that repeats a client's input could be read as two replies.
+
+`kv::execute` joins these parts: it runs one decoded command against the store
+and returns the encoded reply. It knows nothing about sockets, so it can be
+tested without a network. A wrong command gets an error reply and changes
+nothing. `DEL` can remove several keys, but one at a time, so another client may
+briefly see only some of them gone.

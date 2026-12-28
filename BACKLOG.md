@@ -12,7 +12,7 @@ used as a client.
 - [x] RESP parser: handle input that arrives in pieces
 - [x] RESP parser: reject malformed input and enforce size limits
 - [x] RESP writer: encode strings, integers, errors and null
-- [ ] Command layer: run PING, GET, SET and DEL against the store
+- [x] Command layer: run PING, GET, SET and DEL against the store
 - [ ] TCP server: accept one client on localhost and answer PING
 - [ ] TCP server: serve many clients, one thread each
 - [ ] Shut down cleanly on Ctrl+C
