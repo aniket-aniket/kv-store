@@ -9,7 +9,7 @@ option(KV_TSAN "Build with ThreadSanitizer" OFF)
 
 find_package(Threads REQUIRED)
 
-add_library(kv src/execute.cpp src/resp.cpp src/store.cpp)
+add_library(kv src/execute.cpp src/resp.cpp src/server.cpp src/store.cpp)
 target_include_directories(kv PUBLIC include)
 target_compile_options(kv PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(kv PUBLIC Threads::Threads)
@@ -18,6 +18,9 @@ if(KV_TSAN)
   target_compile_options(kv PUBLIC -fsanitize=thread -g)
   target_link_options(kv PUBLIC -fsanitize=thread)
 endif()
+
+add_executable(kv_server src/main.cpp)
+target_link_libraries(kv_server PRIVATE kv)
 
 enable_testing()
 add_executable(store_test tests/store_test.cpp)
@@ -35,3 +38,9 @@ add_test(NAME resp_writer_test COMMAND resp_writer_test)
 add_executable(execute_test tests/execute_test.cpp)
 target_link_libraries(execute_test PRIVATE kv)
 add_test(NAME execute_test COMMAND execute_test)
+
+add_executable(server_test tests/server_test.cpp)
+target_link_libraries(server_test PRIVATE kv)
+add_test(NAME server_test COMMAND server_test)
+# A mistake in network code often shows up as waiting forever.
+set_tests_properties(server_test PROPERTIES TIMEOUT 30)
