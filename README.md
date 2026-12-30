@@ -4,10 +4,11 @@ A key-value store written from scratch in C++17. The goal is a small database
 that serves clients over the network, survives crashes and replicates to other
 servers.
 
-**Status:** early. The code can decode `PING`, `GET`, `SET` and `DEL` commands,
-run them against a thread-safe in-memory store and encode the replies. There is
-no server to connect to yet: networking, persistence and replication are not
-built; see [BACKLOG.md](BACKLOG.md).
+**Status:** early. `./build/kv_server` listens on `127.0.0.1:6379` and answers
+`PING`, `GET`, `SET` and `DEL`. It serves one client at a time, so a second
+client waits until the first disconnects. Data is kept in memory only and is
+lost when the server stops. Serving many clients at once, persistence and
+replication are not built; see [BACKLOG.md](BACKLOG.md).
 
 ## Build and test
 
@@ -54,3 +55,11 @@ and returns the encoded reply. It knows nothing about sockets, so it can be
 tested without a network. A wrong command gets an error reply and changes
 nothing. `DEL` can remove several keys, but one at a time, so another client may
 briefly see only some of them gone.
+
+`kv::Server` puts this on the network. It waits for a client, then repeats three
+steps: receive some bytes, run every command they complete, send each reply. TCP
+delivers a stream of bytes with no message boundaries, which is why
+`CommandReader` has to find where each command ends. After invalid input it
+sends an error and disconnects, because it cannot tell where the next command
+starts. It accepts connections from the same machine only, as there are no
+passwords or encryption.
