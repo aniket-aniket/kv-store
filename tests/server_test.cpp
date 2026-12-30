@@ -2,10 +2,14 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -17,8 +21,11 @@ namespace {
 // A client written with plain sockets, so it shares no code with the server.
 //
 // The operating system completes connections and stores a small amount of data
-// before the server asks for either. Most tests below use that: the client does
-// its part first and then the server runs, with no threads or timing involved.
+// before the server asks for either. So a test can connect and send first, and
+// only then let the server accept that client.
+//
+// Create clients after the server, so they disconnect before it is destroyed:
+// the server's destructor waits for them.
 class Client {
  public:
   explicit Client(const kv::Server& server)
@@ -48,6 +55,12 @@ class Client {
     return bytes;
   }
 
+  // Waits up to 100 ms for the server to send something.
+  bool has_reply() {
+    pollfd waiting{socket_.fd(), POLLIN, 0};
+    return poll(&waiting, 1, 100) == 1;
+  }
+
   // Reads until the server disconnects.
   std::string receive_all() { return receive(100000); }
 
@@ -63,15 +76,12 @@ const std::string kPong = "+PONG\r\n";
 void answers_ping_while_connected() {
   kv::Store store;
   kv::Server server(0);
-  std::thread thread([&] { server.serve_one_client(store); });
-  {
-    Client client(server);
-    for (int i = 0; i < 2; ++i) {
-      client.send(kPing);
-      CHECK(client.receive(kPong.size()) == kPong);
-    }
+  Client client(server);
+  server.serve_next_client(store);
+  for (int i = 0; i < 2; ++i) {
+    client.send(kPing);
+    CHECK(client.receive(kPong.size()) == kPong);
   }
-  thread.join();
 }
 
 void answers_several_commands_sent_at_once() {
@@ -83,7 +93,7 @@ void answers_several_commands_sent_at_once() {
   client.send("*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$10000\r\n" + value + "\r\n" +
               "*2\r\n$3\r\nGET\r\n$1\r\nk\r\n" + kPing);
   client.finish_sending();
-  server.serve_one_client(store);
+  server.serve_next_client(store);
   CHECK(client.receive_all() ==
         "+OK\r\n$10000\r\n" + value + "\r\n" + kPong);
 }
@@ -93,8 +103,8 @@ void invalid_input_gets_an_error_and_a_disconnect() {
   kv::Server server(0);
   Client client(server);
   client.send(kPing + "hello\r\n");
+  server.serve_next_client(store);
   // The client has not finished, so this returns only if the server hangs up.
-  server.serve_one_client(store);
   CHECK(client.receive_all() ==
         kPong + "-ERR invalid or too large command\r\n");
 }
@@ -109,12 +119,12 @@ void survives_a_client_that_leaves_early() {
     for (int i = 0; i < 1000; ++i) pings += kPing;
     client.send(pings);
   }
-  server.serve_one_client(store);
+  server.serve_next_client(store);
 
   Client next(server);
   next.send(kPing);
   next.finish_sending();
-  server.serve_one_client(store);
+  server.serve_next_client(store);
   CHECK(next.receive_all() == kPong);
 }
 
@@ -138,11 +148,62 @@ void a_restarted_server_can_use_the_same_port() {
     port = server.port();
     Client client(server);
     client.send("hello\r\n");  // Invalid, so the server disconnects first.
-    server.serve_one_client(store);
+    server.serve_next_client(store);
     client.receive_all();
   }
   kv::Server restarted(port);
   CHECK(restarted.port() == port);
+}
+
+// Both clients stay connected, so a server that finishes with one before it
+// starts the next would never answer the second. The test would then time out.
+void serves_clients_at_the_same_time() {
+  kv::Store store;
+  kv::Server server(0);
+  Client first(server);
+  server.serve_next_client(store);
+  Client second(server);
+  server.serve_next_client(store);
+
+  second.send("*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$3\r\nAda\r\n");
+  CHECK(second.receive(5) == "+OK\r\n");
+  first.send("*2\r\n$3\r\nGET\r\n$1\r\nk\r\n");
+  CHECK(first.receive(9) == "$3\r\nAda\r\n");
+}
+
+void a_client_over_the_limit_waits_for_a_place() {
+  kv::Store store;
+  kv::Server server(0, 1);
+  std::optional<Client> first(server);
+  server.serve_next_client(store);
+
+  Client second(server);
+  second.send(kPing);
+  std::thread thread([&] { server.serve_next_client(store); });
+  CHECK(!second.has_reply());
+
+  first.reset();  // Disconnects, which makes room for the second client.
+  CHECK(second.receive(kPong.size()) == kPong);
+  thread.join();
+}
+
+// If the destructor did not wait, a client's thread could still be using the
+// store after it is gone.
+void destructor_waits_for_clients_to_leave() {
+  kv::Store store;
+  std::optional<kv::Server> server(0);
+  std::optional<Client> client(*server);
+  server->serve_next_client(store);
+
+  std::atomic<bool> client_left{false};
+  std::thread thread([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    client_left = true;
+    client.reset();
+  });
+  server.reset();
+  CHECK(client_left);
+  thread.join();
 }
 
 }  // namespace
@@ -154,5 +215,8 @@ int main() {
   survives_a_client_that_leaves_early();
   a_port_in_use_is_an_error();
   a_restarted_server_can_use_the_same_port();
+  serves_clients_at_the_same_time();
+  a_client_over_the_limit_waits_for_a_place();
+  destructor_waits_for_clients_to_leave();
   std::cout << "server_test: all checks passed\n";
 }

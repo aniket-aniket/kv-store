@@ -8,9 +8,11 @@
 #include <cerrno>
 #include <csignal>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "kv/execute.h"
@@ -47,14 +49,40 @@ bool send_all(int fd, std::string_view bytes) {
   return true;
 }
 
+// Answers one client's commands until it disconnects or sends invalid input.
+void answer_commands(int client, Store& store) {
+  CommandReader reader;
+  char bytes[4096];
+  while (true) {
+    // Waits until some bytes arrive. 0 means the client has finished sending
+    // and -1 that the connection broke; either way, only this client is done.
+    const ssize_t count = recv(client, bytes, sizeof(bytes), 0);
+    if (count <= 0) return;
+    reader.append({bytes, static_cast<std::size_t>(count)});
+
+    // Those bytes may complete no command, one, or several.
+    Command command;
+    ReadStatus status = reader.next(command);
+    while (status == ReadStatus::kCommand) {
+      if (!send_all(client, execute(std::move(command), store))) return;
+      status = reader.next(command);
+    }
+    if (status == ReadStatus::kInvalid) {
+      send_all(client, encode_error("ERR invalid or too large command"));
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 Socket::~Socket() {
   if (fd_ != -1) close(fd_);
 }
 
-Server::Server(std::uint16_t port)
-    : listener_(check(socket(AF_INET, SOCK_STREAM, 0), "socket")) {
+Server::Server(std::uint16_t port, std::size_t max_clients)
+    : listener_(check(socket(AF_INET, SOCK_STREAM, 0), "socket")),
+      max_clients_(max_clients) {
   std::signal(SIGPIPE, SIG_IGN);
 
   // After a restart, old connections can hold the port for a minute or so. This
@@ -74,6 +102,11 @@ Server::Server(std::uint16_t port)
   check(listen(listener_.fd(), SOMAXCONN), "listen");
 }
 
+Server::~Server() {
+  std::unique_lock lock(mutex_);
+  client_left_.wait(lock, [&] { return active_clients_ == 0; });
+}
+
 std::uint16_t Server::port() const {
   sockaddr_in address{};
   socklen_t size = sizeof(address);
@@ -83,29 +116,30 @@ std::uint16_t Server::port() const {
   return ntohs(address.sin_port);
 }
 
-void Server::serve_one_client(Store& store) {
-  const Socket client(accept_client(listener_.fd()));
-  CommandReader reader;
-  char bytes[4096];
-  while (true) {
-    // Waits until some bytes arrive. 0 means the client has finished sending
-    // and -1 that the connection broke; either way, only this client is done.
-    const ssize_t count = recv(client.fd(), bytes, sizeof(bytes), 0);
-    if (count <= 0) return;
-    reader.append({bytes, static_cast<std::size_t>(count)});
-
-    // Those bytes may complete no command, one, or several.
-    Command command;
-    ReadStatus status = reader.next(command);
-    while (status == ReadStatus::kCommand) {
-      if (!send_all(client.fd(), execute(std::move(command), store))) return;
-      status = reader.next(command);
-    }
-    if (status == ReadStatus::kInvalid) {
-      send_all(client.fd(), encode_error("ERR invalid or too large command"));
-      return;
-    }
+void Server::serve_next_client(Store& store) {
+  {
+    std::unique_lock lock(mutex_);
+    client_left_.wait(lock, [&] { return active_clients_ < max_clients_; });
   }
+  auto client = std::make_unique<Socket>(accept_client(listener_.fd()));
+
+  // The new thread needs this lock to subtract itself from the count, so it
+  // cannot do that before it has been added.
+  std::lock_guard lock(mutex_);
+  std::thread(&Server::run_client, this, std::move(client), std::ref(store))
+      .detach();
+  ++active_clients_;
+}
+
+void Server::run_client(std::unique_ptr<Socket> client, Store& store) {
+  answer_commands(client->fd(), store);
+  client.reset();  // Close the socket before giving up this client's place.
+
+  // Notify while holding the lock. After it is released, the destructor may
+  // finish, and then client_left_ no longer exists.
+  std::lock_guard lock(mutex_);
+  --active_clients_;
+  client_left_.notify_one();
 }
 
 }  // namespace kv

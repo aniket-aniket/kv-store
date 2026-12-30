@@ -14,7 +14,7 @@ used as a client.
 - [x] RESP writer: encode strings, integers, errors and null
 - [x] Command layer: run PING, GET, SET and DEL against the store
 - [x] TCP server: accept one client on localhost and answer PING
-- [ ] TCP server: serve many clients, one thread each
+- [x] TCP server: serve many clients, one thread each
 - [ ] Shut down cleanly on Ctrl+C
 - [ ] End-to-end test: several clients over real sockets
 - [ ] README: how to run the server and connect with `redis-cli`
