@@ -206,6 +206,49 @@ void destructor_waits_for_clients_to_leave() {
   thread.join();
 }
 
+// The client never disconnects, so without stop() the destructor would wait
+// forever. The test would then time out.
+void stop_disconnects_an_idle_client() {
+  kv::Store store;
+  kv::Server server(0);
+  Client client(server);
+  CHECK(server.serve_next_client(store));
+  server.stop();
+  CHECK(client.receive_all().empty());
+  CHECK(!server.serve_next_client(store));
+}
+
+// This client asks for far more than the connection can hold and reads none of
+// it, so its thread is waiting in send(), not in recv().
+void stop_disconnects_a_client_that_does_not_read() {
+  kv::Store store;
+  store.set("k", std::string(1000000, 'x'));
+  std::optional<kv::Server> server(0);
+  Client client(*server);
+  for (int i = 0; i < 50; ++i) client.send("*2\r\n$3\r\nGET\r\n$1\r\nk\r\n");
+  CHECK(server->serve_next_client(store));
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  server->stop();
+  server.reset();  // Waits for the thread, while the client is still connected.
+}
+
+// Waits for a client in one case and for a free place in the other.
+void stop_ends_a_waiting_serve_next_client() {
+  for (const bool full : {false, true}) {
+    kv::Store store;
+    kv::Server server(0, 1);
+    std::optional<Client> client;
+    if (full) {
+      client.emplace(server);
+      CHECK(server.serve_next_client(store));
+    }
+    std::thread thread([&] { CHECK(!server.serve_next_client(store)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    server.stop();
+    thread.join();
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -218,5 +261,8 @@ int main() {
   serves_clients_at_the_same_time();
   a_client_over_the_limit_waits_for_a_place();
   destructor_waits_for_clients_to_leave();
+  stop_disconnects_an_idle_client();
+  stop_disconnects_a_client_that_does_not_read();
+  stop_ends_a_waiting_serve_next_client();
   std::cout << "server_test: all checks passed\n";
 }

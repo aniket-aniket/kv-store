@@ -5,8 +5,10 @@ that serves clients over the network, survives crashes and replicates to other
 servers.
 
 **Status:** early. `./build/kv_server` listens on `127.0.0.1:6379` and answers
-`PING`, `GET`, `SET` and `DEL`. It serves up to 100 clients at once, each on its
-own thread. Data is kept in memory only and is lost when the server stops.
+`PING`, `GET`, `SET` and `DEL`. To use another port, pass it as an argument. It
+serves up to 100 clients at once, each on its
+own thread. Ctrl+C disconnects them and stops it cleanly. Data is kept in memory
+only and is lost when the server stops.
 Persistence and replication are not built; see [BACKLOG.md](BACKLOG.md).
 
 ## Build and test
@@ -67,6 +69,13 @@ Each client gets its own thread, so one that is idle or slow does not hold up
 the others. All threads share one `kv::Store`, whose lock keeps them from
 corrupting it. Threads cost memory and each connection needs an open file, so
 the server stops accepting clients at 100; later ones wait in the operating
-system's queue until someone leaves. The server counts its connected clients,
-and its destructor waits for that count to reach zero, so no thread can use the
-server or the store after they are gone.
+system's queue until someone leaves. The server keeps a set of its connected
+clients, and its destructor waits for that set to become empty, so no thread can
+use the server or the store after they are gone.
+
+Ctrl+C sends the program SIGINT. By default that ends it at once, wherever its
+threads happen to be. Instead, one thread waits for the signal and calls
+`Server::stop`, which shuts down every client's socket. Threads that were
+waiting for their client wake up and finish, and then `main` returns normally. A
+command that is running finishes, but its reply may not arrive, as with any lost
+connection. SIGTERM, which `kill` sends, does the same.
