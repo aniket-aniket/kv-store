@@ -1,6 +1,10 @@
 #pragma once
 
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 
 #include "kv/store.h"
 
@@ -22,8 +26,8 @@ class Socket {
   int fd_;
 };
 
-// Serves clients over TCP, one at a time. It listens on 127.0.0.1 only, so
-// other machines cannot connect: there are no passwords or encryption.
+// Serves clients over TCP, each on its own thread. It listens on 127.0.0.1
+// only, so other machines cannot connect: there are no passwords or encryption.
 class Server {
  public:
   // Starts listening. Port 0 lets the operating system pick a free port. Throws
@@ -31,16 +35,32 @@ class Server {
   //
   // This also makes the whole process ignore SIGPIPE. Otherwise, sending to
   // a client that has disconnected would end the program.
-  explicit Server(std::uint16_t port);
+  //
+  // At most `max_clients` are served at once. Each one costs a thread and an
+  // open file, and the operating system limits both.
+  explicit Server(std::uint16_t port, std::size_t max_clients = 100);
+
+  // Waits until every client has disconnected, because their threads use this
+  // object and the store. The store must therefore outlive the server.
+  ~Server();
 
   std::uint16_t port() const;
 
-  // Waits for a client, then answers its commands until it disconnects or sends
-  // invalid input. Other clients wait in a queue until this returns.
-  void serve_one_client(Store& store);
+  // Waits for a client, starts a thread that answers its commands, and returns
+  // without waiting for that thread. If `max_clients` are connected, it first
+  // waits for one to leave. Call this from one thread only.
+  void serve_next_client(Store& store);
 
  private:
+  // Runs on the client's own thread.
+  void run_client(std::unique_ptr<Socket> client, Store& store);
+
   Socket listener_;
+  const std::size_t max_clients_;
+
+  std::mutex mutex_;  // Protects active_clients_.
+  std::condition_variable client_left_;
+  std::size_t active_clients_ = 0;
 };
 
 }  // namespace kv

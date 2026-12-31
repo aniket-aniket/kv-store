@@ -11,7 +11,7 @@ int main() {
     kv::Store store;
     kv::Server server(kPort);
     std::cout << "Listening on 127.0.0.1:" << server.port() << std::endl;
-    while (true) server.serve_one_client(store);
+    while (true) server.serve_next_client(store);
   } catch (const std::exception& error) {
     std::cerr << "kv_server: " << error.what() << "\n";
     return 1;

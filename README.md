@@ -5,10 +5,9 @@ that serves clients over the network, survives crashes and replicates to other
 servers.
 
 **Status:** early. `./build/kv_server` listens on `127.0.0.1:6379` and answers
-`PING`, `GET`, `SET` and `DEL`. It serves one client at a time, so a second
-client waits until the first disconnects. Data is kept in memory only and is
-lost when the server stops. Serving many clients at once, persistence and
-replication are not built; see [BACKLOG.md](BACKLOG.md).
+`PING`, `GET`, `SET` and `DEL`. It serves up to 100 clients at once, each on its
+own thread. Data is kept in memory only and is lost when the server stops.
+Persistence and replication are not built; see [BACKLOG.md](BACKLOG.md).
 
 ## Build and test
 
@@ -56,10 +55,18 @@ tested without a network. A wrong command gets an error reply and changes
 nothing. `DEL` can remove several keys, but one at a time, so another client may
 briefly see only some of them gone.
 
-`kv::Server` puts this on the network. It waits for a client, then repeats three
-steps: receive some bytes, run every command they complete, send each reply. TCP
+`kv::Server` puts this on the network. For each client it repeats three steps:
+receive some bytes, run every command they complete, send each reply. TCP
 delivers a stream of bytes with no message boundaries, which is why
 `CommandReader` has to find where each command ends. After invalid input it
 sends an error and disconnects, because it cannot tell where the next command
 starts. It accepts connections from the same machine only, as there are no
 passwords or encryption.
+
+Each client gets its own thread, so one that is idle or slow does not hold up
+the others. All threads share one `kv::Store`, whose lock keeps them from
+corrupting it. Threads cost memory and each connection needs an open file, so
+the server stops accepting clients at 100; later ones wait in the operating
+system's queue until someone leaves. The server counts its connected clients,
+and its destructor waits for that count to reach zero, so no thread can use the
+server or the store after they are gone.
