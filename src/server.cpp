@@ -1,7 +1,9 @@
 #include "kv/server.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -29,11 +31,19 @@ int check(int result, const char* call) {
   return result;
 }
 
-int accept_client(int listener) {
+// Returns the next client's socket, or -1 if `stop_fd` has a byte to read.
+int accept_client(int listener, int stop_fd) {
   while (true) {
+    // accept() can only wait for a client. poll() waits for either event.
+    pollfd events[] = {{listener, POLLIN, 0}, {stop_fd, POLLIN, 0}};
+    const int ready = poll(events, 2, -1);
+    if (ready == -1 && errno == EINTR) continue;
+    check(ready, "poll");
+    if (events[1].revents != 0) return -1;
+
     const int fd = accept(listener, nullptr, nullptr);
     // This client gave up while it was in the queue, so wait for the next one.
-    if (fd == -1 && errno == ECONNABORTED) continue;
+    if (fd == -1 && (errno == ECONNABORTED || errno == EAGAIN)) continue;
     return check(fd, "accept");
   }
 }
@@ -80,6 +90,13 @@ Socket::~Socket() {
   if (fd_ != -1) close(fd_);
 }
 
+Pipe::Pipe() { check(pipe(fds_), "pipe"); }
+
+Pipe::~Pipe() {
+  close(fds_[0]);
+  close(fds_[1]);
+}
+
 Server::Server(std::uint16_t port, std::size_t max_clients)
     : listener_(check(socket(AF_INET, SOCK_STREAM, 0), "socket")),
       max_clients_(max_clients) {
@@ -100,11 +117,15 @@ Server::Server(std::uint16_t port, std::size_t max_clients)
              sizeof(address)),
         "bind");
   check(listen(listener_.fd(), SOMAXCONN), "listen");
+
+  // A client can give up between poll() and accept(). Without this, accept()
+  // would then wait for another client and would not notice stop().
+  check(fcntl(listener_.fd(), F_SETFL, O_NONBLOCK), "fcntl");
 }
 
 Server::~Server() {
   std::unique_lock lock(mutex_);
-  client_left_.wait(lock, [&] { return active_clients_ == 0; });
+  client_left_.wait(lock, [&] { return client_fds_.empty(); });
 }
 
 std::uint16_t Server::port() const {
@@ -116,29 +137,54 @@ std::uint16_t Server::port() const {
   return ntohs(address.sin_port);
 }
 
-void Server::serve_next_client(Store& store) {
+bool Server::serve_next_client(Store& store) {
   {
     std::unique_lock lock(mutex_);
-    client_left_.wait(lock, [&] { return active_clients_ < max_clients_; });
+    client_left_.wait(
+        lock, [&] { return stopping_ || client_fds_.size() < max_clients_; });
+    if (stopping_) return false;
   }
-  auto client = std::make_unique<Socket>(accept_client(listener_.fd()));
+  const int fd = accept_client(listener_.fd(), stop_pipe_.read_fd());
+  if (fd == -1) return false;
+  auto client = std::make_unique<Socket>(fd);
+  // On macOS the client's socket copies the listener's O_NONBLOCK. Its thread
+  // relies on recv() and send() waiting, so turn that off.
+  check(fcntl(fd, F_SETFL, 0), "fcntl");
 
-  // The new thread needs this lock to subtract itself from the count, so it
-  // cannot do that before it has been added.
+  // The new thread needs this lock to remove itself from the set, so it cannot
+  // do that before it has been added.
   std::lock_guard lock(mutex_);
+  // stop() may have run since accept_client() returned. It did not see this
+  // client, so nothing else would disconnect it.
+  if (stopping_) return false;
   std::thread(&Server::run_client, this, std::move(client), std::ref(store))
       .detach();
-  ++active_clients_;
+  client_fds_.insert(fd);
+  return true;
+}
+
+void Server::stop() {
+  std::lock_guard lock(mutex_);
+  if (stopping_) return;
+  stopping_ = true;
+  // Wakes each client's thread, whether it is waiting in recv() or in send().
+  // The thread then finishes as if the client had left, and closes the socket.
+  for (const int fd : client_fds_) shutdown(fd, SHUT_RDWR);
+  // serve_next_client() may be waiting for a client, and this wakes it. If it is
+  // waiting for a free place instead, the clients that now leave wake it.
+  check(static_cast<int>(write(stop_pipe_.write_fd(), "x", 1)), "write");
 }
 
 void Server::run_client(std::unique_ptr<Socket> client, Store& store) {
   answer_commands(client->fd(), store);
-  client.reset();  // Close the socket before giving up this client's place.
 
   // Notify while holding the lock. After it is released, the destructor may
   // finish, and then client_left_ no longer exists.
   std::lock_guard lock(mutex_);
-  --active_clients_;
+  // Remove the socket from the set before closing it. The operating system can
+  // reuse its number at once, and stop() would then shut down the wrong one.
+  client_fds_.erase(client->fd());
+  client.reset();
   client_left_.notify_one();
 }
 

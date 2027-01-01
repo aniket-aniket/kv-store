@@ -44,3 +44,8 @@ target_link_libraries(server_test PRIVATE kv)
 add_test(NAME server_test COMMAND server_test)
 # A mistake in network code often shows up as waiting forever.
 set_tests_properties(server_test PROPERTIES TIMEOUT 30)
+
+# Runs the real program, so it needs to know where that was built.
+add_executable(shutdown_test tests/shutdown_test.cpp)
+add_test(NAME shutdown_test COMMAND shutdown_test $<TARGET_FILE:kv_server>)
+set_tests_properties(shutdown_test PROPERTIES TIMEOUT 30)

@@ -15,7 +15,7 @@ used as a client.
 - [x] Command layer: run PING, GET, SET and DEL against the store
 - [x] TCP server: accept one client on localhost and answer PING
 - [x] TCP server: serve many clients, one thread each
-- [ ] Shut down cleanly on Ctrl+C
+- [x] Shut down cleanly on Ctrl+C
 - [ ] End-to-end test: several clients over real sockets
 - [ ] README: how to run the server and connect with `redis-cli`
 
