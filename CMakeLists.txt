@@ -45,7 +45,13 @@ add_test(NAME server_test COMMAND server_test)
 # A mistake in network code often shows up as waiting forever.
 set_tests_properties(server_test PROPERTIES TIMEOUT 30)
 
-# Runs the real program, so it needs to know where that was built.
+# These run the real program, so they need to know where that was built.
 add_executable(shutdown_test tests/shutdown_test.cpp)
+target_link_libraries(shutdown_test PRIVATE kv)
 add_test(NAME shutdown_test COMMAND shutdown_test $<TARGET_FILE:kv_server>)
 set_tests_properties(shutdown_test PROPERTIES TIMEOUT 30)
+
+add_executable(end_to_end_test tests/end_to_end_test.cpp)
+target_link_libraries(end_to_end_test PRIVATE kv)
+add_test(NAME end_to_end_test COMMAND end_to_end_test $<TARGET_FILE:kv_server>)
+set_tests_properties(end_to_end_test PROPERTIES TIMEOUT 30)

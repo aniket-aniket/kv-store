@@ -1,13 +1,7 @@
 #include "kv/server.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-
 #include <atomic>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,58 +9,13 @@
 #include <thread>
 
 #include "check.h"
+#include "client.h"
 
 namespace {
 
-// A client written with plain sockets, so it shares no code with the server.
-//
 // The operating system completes connections and stores a small amount of data
 // before the server asks for either. So a test can connect and send first, and
 // only then let the server accept that client.
-//
-// Create clients after the server, so they disconnect before it is destroyed:
-// the server's destructor waits for them.
-class Client {
- public:
-  explicit Client(const kv::Server& server)
-      : socket_(socket(AF_INET, SOCK_STREAM, 0)) {
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(server.port());
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    CHECK(connect(socket_.fd(), reinterpret_cast<const sockaddr*>(&address),
-                  sizeof(address)) == 0);
-  }
-
-  void send(const std::string& bytes) {
-    CHECK(::send(socket_.fd(), bytes.data(), bytes.size(), 0) ==
-          static_cast<ssize_t>(bytes.size()));
-  }
-
-  void finish_sending() { CHECK(shutdown(socket_.fd(), SHUT_WR) == 0); }
-
-  // Reads exactly `size` bytes, or fewer if the server disconnects first.
-  std::string receive(std::size_t size) {
-    std::string bytes(size, '\0');
-    const ssize_t count =
-        recv(socket_.fd(), &bytes[0], bytes.size(), MSG_WAITALL);
-    CHECK(count >= 0);
-    bytes.resize(static_cast<std::size_t>(count));
-    return bytes;
-  }
-
-  // Waits up to 100 ms for the server to send something.
-  bool has_reply() {
-    pollfd waiting{socket_.fd(), POLLIN, 0};
-    return poll(&waiting, 1, 100) == 1;
-  }
-
-  // Reads until the server disconnects.
-  std::string receive_all() { return receive(100000); }
-
- private:
-  kv::Socket socket_;
-};
 
 const std::string kPing = "*1\r\n$4\r\nPING\r\n";
 const std::string kPong = "+PONG\r\n";

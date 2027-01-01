@@ -16,7 +16,7 @@ used as a client.
 - [x] TCP server: accept one client on localhost and answer PING
 - [x] TCP server: serve many clients, one thread each
 - [x] Shut down cleanly on Ctrl+C
-- [ ] End-to-end test: several clients over real sockets
+- [x] End-to-end test: several clients over real sockets
 - [ ] README: how to run the server and connect with `redis-cli`
 
 ## Stage 2: survive crashes
